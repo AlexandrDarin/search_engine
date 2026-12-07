@@ -7,6 +7,8 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 int main() {
     try {
@@ -16,7 +18,8 @@ int main() {
         std::cout << "Starting " << engineName << std::endl;
         const auto limit = converter.GetResponsesLimit();
         auto documents = converter.GetTextDocuments();
-        if (!documents.empty() && documents.size() - 1 > std::numeric_limits<int>::max()) {
+        if (!documents.empty() &&
+            documents.size() - 1 > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
             throw std::runtime_error("too many documents for answers.json");
         }
 

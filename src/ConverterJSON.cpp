@@ -3,6 +3,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -13,10 +15,14 @@
 namespace {
 using Json = nlohmann::json;
 
-Json readJson(const std::filesystem::path& path, const char* missingMessage) {
+Json readJson(const std::filesystem::path& path, const char* missingMessage,
+              const char* emptyMessage = nullptr) {
     std::ifstream input(path);
     if (!input) {
         throw std::runtime_error(missingMessage);
+    }
+    if (emptyMessage && (input >> std::ws).eof()) {
+        throw std::runtime_error(emptyMessage);
     }
     try {
         return Json::parse(input);
@@ -26,7 +32,7 @@ Json readJson(const std::filesystem::path& path, const char* missingMessage) {
 }
 
 Json readConfig(const std::filesystem::path& projectRoot) {
-    auto config = readJson(projectRoot / "config.json", "config file is missing");
+    auto config = readJson(projectRoot / "config.json", "config file is missing", "config file is empty");
     const auto settings = config.find("config");
     if (settings == config.end() || !settings->is_object() || settings->empty()) {
         throw std::runtime_error("config file is empty");
@@ -36,6 +42,19 @@ Json readConfig(const std::filesystem::path& projectRoot) {
         throw std::runtime_error("config.json has incorrect file version");
     }
     return config;
+}
+
+std::vector<std::string> readStringList(const Json& object, const char* key,
+                                      const char* filename) {
+    const auto list = object.find(key);
+    if (list != object.end() && list->is_array()) {
+        try {
+            return list->get<std::vector<std::string>>();
+        } catch (const Json::type_error& error) {
+            throw std::runtime_error(std::string(filename) + ": '" + key + "': " + error.what());
+        }
+    }
+    throw std::runtime_error(std::string(filename) + ": '" + key + "' must be an array of strings");
 }
 }
 
@@ -50,21 +69,23 @@ std::string ConverterJSON::getEngineName() {
 }
 
 std::vector<std::string> ConverterJSON::GetTextDocuments() {
-    const auto paths = readConfig(projectRoot).at("files").get<std::vector<std::string>>();
+    const auto paths = readStringList(readConfig(projectRoot), "files", "config.json");
     std::vector<std::string> documents;
     documents.reserve(paths.size());
+    std::array<char, 4096> buffer;
     for (const auto& path : paths) {
         std::ifstream input(projectRoot / std::filesystem::u8path(path), std::ios::binary);
-        std::ostringstream content;
-        if (input) {
-            content << input.rdbuf();
+        std::string content;
+        while (input) {
+            input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            content.append(buffer.data(), static_cast<std::size_t>(input.gcount()));
         }
         // Keep the original position even when a document cannot be read.
-        if (!input || input.bad() || content.bad()) {
+        if (input.bad() || !input.eof()) {
             std::cerr << "cannot read document: " << path << '\n';
             documents.emplace_back();
         } else {
-            documents.push_back(content.str());
+            documents.push_back(std::move(content));
         }
     }
     return documents;
@@ -84,8 +105,8 @@ int ConverterJSON::GetResponsesLimit() {
 }
 
 std::vector<std::string> ConverterJSON::GetRequests() {
-    return readJson(projectRoot / "requests.json", "requests file is missing")
-        .at("requests").get<std::vector<std::string>>();
+    return readStringList(readJson(projectRoot / "requests.json", "requests file is missing"),
+                          "requests", "requests.json");
 }
 
 void ConverterJSON::putAnswers(std::vector<std::vector<std::pair<int, float>>> answers) {
@@ -99,6 +120,9 @@ void ConverterJSON::putAnswers(std::vector<std::vector<std::pair<int, float>>> a
         if (!hits.empty()) {
             auto& relevance = request["relevance"] = nlohmann::ordered_json::array();
             for (const auto& [docId, rank] : hits) {
+                if (docId < 0 || !std::isfinite(rank) || rank < 0.0F || rank > 1.0F) {
+                    throw std::invalid_argument("invalid document ID or rank for " + key.str());
+                }
                 relevance.push_back({{"docid", docId}, {"rank", rank}});
             }
         }
