@@ -37,6 +37,21 @@ TEST(InvertedIndexTest, ReplacesDocumentsAndClearsOldCounts) {
     EXPECT_TRUE(index.GetWordCount("milk").empty());
 }
 
+TEST(InvertedIndexTest, IndexesMaximumWordLengthAndDocumentSize) {
+    const std::string word(100, 'a');
+    const std::string anotherWord(100, 'b');
+    std::string document;
+    for (int position = 0; position < 999; ++position) {
+        document += word + ' ';
+    }
+    document += anotherWord;
+    InvertedIndex index;
+    index.UpdateDocumentBase({"", document, word});
+    EXPECT_EQ(index.GetWordCount(word), (std::vector<Entry>{{1, 999}, {2, 1}}));
+    EXPECT_EQ(index.GetWordCount(anotherWord), (std::vector<Entry>{{1, 1}}));
+    EXPECT_TRUE(index.GetWordCount(word.substr(1)).empty());
+}
+
 TEST(InvertedIndexTest, MergesParallelCountsInDocumentOrder) {
     std::vector<std::string> documents;
     std::vector<Entry> expected;

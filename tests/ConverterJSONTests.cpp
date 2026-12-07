@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -82,6 +83,23 @@ TEST_F(ConverterJSONTest, ReadsRequestsInOrder) {
     EXPECT_EQ(ConverterJSON(root).GetRequests(), (std::vector<std::string>{"milk water", "sugar"}));
 }
 
+TEST_F(ConverterJSONTest, AcceptsAnEmptyRequestsArray) {
+    writeFile("requests.json", R"({"requests":[]})");
+    EXPECT_TRUE(ConverterJSON(root).GetRequests().empty());
+}
+
+TEST_F(ConverterJSONTest, RejectsInvalidRequestsArrays) {
+    for (const auto* contents : {"{}", R"({"requests":"milk"})", R"({"requests":["milk",4]})"}) {
+        writeFile("requests.json", contents);
+        try {
+            ConverterJSON(root).GetRequests();
+            FAIL() << "Expected an exception";
+        } catch (const std::runtime_error& error) {
+            EXPECT_EQ(std::string(error.what()).find("requests.json: 'requests'"), 0U);
+        }
+    }
+}
+
 TEST_F(ConverterJSONTest, ReportsMissingConfig) {
     try {
         ConverterJSON(root).GetTextDocuments();
@@ -99,6 +117,68 @@ TEST_F(ConverterJSONTest, ReportsMissingConfigSection) {
     } catch (const std::runtime_error& error) {
         EXPECT_STREQ(error.what(), "config file is empty");
     }
+}
+
+TEST_F(ConverterJSONTest, ReportsEmptyConfigFile) {
+    for (const auto* contents : {"", " \r\n\t "}) {
+        writeFile("config.json", contents);
+        try {
+            ConverterJSON(root).getEngineName();
+            FAIL() << "Expected an exception";
+        } catch (const std::runtime_error& error) {
+            EXPECT_STREQ(error.what(), "config file is empty");
+        }
+    }
+}
+
+TEST_F(ConverterJSONTest, ReportsInvalidFilesArrays) {
+    for (const auto* contents : {
+             R"({"config":{"name":"Portal Search","version":"0.1"}})",
+             R"({"config":{"name":"Portal Search","version":"0.1"},"files":{}})",
+             R"({"config":{"name":"Portal Search","version":"0.1"},"files":[4]})"}) {
+        writeFile("config.json", contents);
+        try {
+            ConverterJSON(root).GetTextDocuments();
+            FAIL() << "Expected an exception";
+        } catch (const std::runtime_error& error) {
+            EXPECT_EQ(std::string(error.what()).find("config.json: 'files'"), 0U);
+        }
+    }
+}
+
+TEST_F(ConverterJSONTest, IdentifiesMalformedJsonFiles) {
+    writeFile("config.json", R"({"config":)");
+    writeFile("requests.json", R"({"requests":[)");
+    ConverterJSON converter(root);
+    try {
+        converter.getEngineName();
+        FAIL() << "Expected an exception";
+    } catch (const std::runtime_error& error) {
+        EXPECT_EQ(std::string(error.what()).find("config.json: "), 0U);
+    }
+    try {
+        converter.GetRequests();
+        FAIL() << "Expected an exception";
+    } catch (const std::runtime_error& error) {
+        EXPECT_EQ(std::string(error.what()).find("requests.json: "), 0U);
+    }
+}
+
+TEST_F(ConverterJSONTest, ReadsEmptyAndLargeDocuments) {
+    const std::string word(100, 'a');
+    std::string document;
+    for (int position = 0; position < 1000; ++position) {
+        document += word + '\n';
+    }
+    writeConfig({{"name", "Portal Search"}, {"version", "0.1"}},
+                {"resources/empty.txt", "resources/large.txt"});
+    writeFile("resources/empty.txt", "");
+    writeFile("resources/large.txt", document);
+    testing::internal::CaptureStderr();
+    const auto documents = ConverterJSON(root).GetTextDocuments();
+    const auto errors = testing::internal::GetCapturedStderr();
+    EXPECT_TRUE(errors.empty()) << errors;
+    EXPECT_EQ(documents, (std::vector<std::string>{"", document}));
 }
 
 TEST_F(ConverterJSONTest, ReportsIncorrectVersion) {
@@ -135,6 +215,21 @@ TEST_F(ConverterJSONTest, CreatesEmptyAnswers) {
     ConverterJSON(root).putAnswers({});
     std::ifstream input(root / "answers.json");
     EXPECT_EQ(Json::parse(input), Json::parse(R"({"answers":{}})"));
+}
+
+TEST_F(ConverterJSONTest, RejectsInvalidRanksAndKeepsExistingAnswers) {
+    const auto expected = Json::parse(R"({"answers":{"request001":{"result":"false"}}})");
+    writeFile("answers.json", expected.dump());
+    ConverterJSON converter(root);
+    const std::vector<std::pair<int, float>> invalidHits{
+        {0, std::numeric_limits<float>::quiet_NaN()}, {0, std::numeric_limits<float>::infinity()},
+        {0, -0.5F}, {0, 1.5F}, {-1, 1.0F}
+    };
+    for (const auto& hit : invalidHits) {
+        EXPECT_THROW(converter.putAnswers({{hit}}), std::invalid_argument);
+    }
+    std::ifstream input(root / "answers.json");
+    EXPECT_EQ(Json::parse(input), expected);
 }
 
 TEST_F(ConverterJSONTest, NumbersTheThousandthRequest) {
