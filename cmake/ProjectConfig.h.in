@@ -1,0 +1,6 @@
+#pragma once
+
+namespace ProjectConfig {
+inline constexpr char root[] = u8R"(@CMAKE_CURRENT_SOURCE_DIR@)";
+inline constexpr char version[] = "@PROJECT_VERSION@";
+}
