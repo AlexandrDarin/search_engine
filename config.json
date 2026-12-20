@@ -2,7 +2,8 @@
   "config": {
     "name": "ITBox Search",
     "version": "0.1",
-    "max_responses": 5
+    "max_responses": 5,
+    "update_interval": 0
   },
   "files": [
     "resources/file001.txt",

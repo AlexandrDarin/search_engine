@@ -58,6 +58,38 @@ TEST_F(ConverterJSONTest, DefaultsToFiveResponses) {
     EXPECT_EQ(ConverterJSON(root).GetResponsesLimit(), 5);
 }
 
+TEST_F(ConverterJSONTest, UsesOneConfigurationPerIndexingPass) {
+    writeConfig({{"name", "Portal Search"}, {"version", "0.1"}});
+    ConverterJSON initial(root);
+    EXPECT_EQ(initial.getUpdateInterval(), std::chrono::seconds{0});
+    writeConfig({{"name", "Portal Search"}, {"version", "0.1"},
+                 {"update_interval", 2}, {"max_responses", 1}});
+    EXPECT_EQ(initial.GetResponsesLimit(), 5);
+    ConverterJSON updated(root);
+    EXPECT_EQ(updated.getUpdateInterval(), std::chrono::seconds{2});
+    EXPECT_EQ(updated.GetResponsesLimit(), 1);
+    writeConfig({{"name", "Portal Search"}, {"version", "0.1"}, {"update_interval", 0}});
+    EXPECT_EQ(ConverterJSON(root).getUpdateInterval(), std::chrono::seconds{0});
+}
+
+TEST_F(ConverterJSONTest, RejectsInvalidUpdateIntervals) {
+    const std::vector<Json> intervals{-1, 0.5, "1", false, nullptr, 18446744073709551615ULL};
+    for (const auto& interval : intervals) {
+        writeConfig({{"name", "Portal Search"}, {"version", "0.1"}, {"update_interval", interval}});
+        EXPECT_THROW(ConverterJSON(root).getUpdateInterval(), std::runtime_error);
+    }
+}
+
+TEST_F(ConverterJSONTest, RejectsMissingOrInvalidNames) {
+    writeConfig({{"version", "0.1"}});
+    EXPECT_THROW(ConverterJSON(root).getEngineName(), std::runtime_error);
+    const std::vector<Json> names{"", " \t", 12, nullptr};
+    for (const auto& name : names) {
+        writeConfig({{"name", name}, {"version", "0.1"}});
+        EXPECT_THROW(ConverterJSON(root).getEngineName(), std::runtime_error);
+    }
+}
+
 TEST_F(ConverterJSONTest, RejectsInvalidResponseLimits) {
     const std::vector<Json> invalidLimits{0, -1, 1.5, "5", 18446744073709551615ULL};
     for (const auto& limit : invalidLimits) {
@@ -81,6 +113,27 @@ TEST_F(ConverterJSONTest, ReadsDocumentsWithoutShiftingMissingIds) {
 TEST_F(ConverterJSONTest, ReadsRequestsInOrder) {
     writeFile("requests.json", R"({"requests":["milk water","sugar"]})");
     EXPECT_EQ(ConverterJSON(root).GetRequests(), (std::vector<std::string>{"milk water", "sugar"}));
+}
+
+TEST_F(ConverterJSONTest, ChecksRequestCountAndWordLimits) {
+    std::vector<std::string> requests(1000, "one two three four five six seven eight nine ten");
+    writeFile("requests.json", Json{{"requests", requests}}.dump());
+    EXPECT_EQ(ConverterJSON(root).GetRequests(), requests);
+    requests.push_back("extra");
+    writeFile("requests.json", Json{{"requests", requests}}.dump());
+    EXPECT_THROW(ConverterJSON(root).GetRequests(), std::runtime_error);
+}
+
+TEST_F(ConverterJSONTest, ReportsPositionOfInvalidRequest) {
+    for (const auto* query : {"", "   ", "Milk", "a1", "a,b", "a b c d e f g h i j k"}) {
+        writeFile("requests.json", Json{{"requests", {"milk  water", query}}}.dump());
+        try {
+            ConverterJSON(root).GetRequests();
+            FAIL() << "Accepted invalid request: " << query;
+        } catch (const std::runtime_error& error) {
+            EXPECT_EQ(std::string(error.what()).find("requests.json: request 2 "), 0U);
+        }
+    }
 }
 
 TEST_F(ConverterJSONTest, AcceptsAnEmptyRequestsArray) {
@@ -179,6 +232,26 @@ TEST_F(ConverterJSONTest, ReadsEmptyAndLargeDocuments) {
     const auto errors = testing::internal::GetCapturedStderr();
     EXPECT_TRUE(errors.empty()) << errors;
     EXPECT_EQ(documents, (std::vector<std::string>{"", document}));
+}
+
+TEST_F(ConverterJSONTest, SkipsInvalidDocumentsWithoutChangingIds) {
+    writeConfig({{"name", "Portal Search"}, {"version", "0.1"}},
+                {"long.txt", "many.txt", "invalid.txt", "valid.txt"});
+    writeFile("long.txt", std::string(101, 'a'));
+    std::string document;
+    for (int position = 0; position < 1001; ++position) {
+        document += "word ";
+    }
+    writeFile("many.txt", document);
+    writeFile("invalid.txt", "bad text!");
+    writeFile("valid.txt", "milk  water");
+    testing::internal::CaptureStderr();
+    const auto documents = ConverterJSON(root).GetTextDocuments();
+    const auto errors = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(documents, (std::vector<std::string>{"", "", "", "milk  water"}));
+    for (const auto* path : {"long.txt", "many.txt", "invalid.txt"}) {
+        EXPECT_NE(errors.find(path), std::string::npos);
+    }
 }
 
 TEST_F(ConverterJSONTest, ReportsIncorrectVersion) {
