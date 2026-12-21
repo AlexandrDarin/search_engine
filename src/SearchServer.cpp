@@ -45,7 +45,6 @@ std::vector<Entry> findMatches(InvertedIndex& index, const std::string& query) {
         auto entry = entries.begin();
         auto output = candidates.begin();
 
-        // Intersect two lists sorted by document ID and add counts in place.
         while (candidate != candidates.end() && entry != entries.end()) {
             if (candidate->doc_id < entry->doc_id) {
                 ++candidate;

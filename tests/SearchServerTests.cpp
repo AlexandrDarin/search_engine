@@ -36,7 +36,7 @@ TEST(SearchServerTest, ChecksBothSpellingsOfTheCapitalQuery) {
     index.UpdateDocumentBase(capitalDocuments());
     SearchServer server(index);
 
-    // Page 17 prints "ofrussia" as a single word.
+    // В ТЗ «ofrussia» слитно.
     const auto results = server.search({"moscow is the capital ofrussia", "moscow is the capital of russia"});
     ASSERT_EQ(results.size(), 2U);
     EXPECT_TRUE(results[0].empty());

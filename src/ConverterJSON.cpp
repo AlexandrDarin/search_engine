@@ -120,7 +120,7 @@ std::vector<std::string> ConverterJSON::GetTextDocuments() {
             input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
             content.append(buffer.data(), static_cast<std::size_t>(input.gcount()));
         }
-        // Keep the original position even when a document cannot be read.
+        // Сохраняем ID пропущенных файлов.
         if (input.bad() || !input.eof()) {
             std::cerr << "cannot read document: " << path << '\n';
             documents.emplace_back();

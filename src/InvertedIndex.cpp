@@ -36,7 +36,7 @@ void InvertedIndex::UpdateDocumentBase(std::vector<std::string> inputDocs) {
         worker.join();
     }
 
-    // Merge in document order so each word's entries are sorted by ID.
+    // Объединяем по порядку ID.
     std::map<std::string, std::vector<Entry>> dictionary;
     for (std::size_t docId = 0; docId < inputDocs.size(); ++docId) {
         if (errors[docId]) {
